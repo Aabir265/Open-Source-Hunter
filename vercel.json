@@ -1,1 +1,7 @@
-{"framework":null,"outputDirectory":"dist","buildCommand":"","installCommand":""}
+{
+  "framework": null,
+  "outputDirectory": "dist",
+  "buildCommand": "",
+  "installCommand": "",
+  "rewrites": [{ "source": "/sign-in", "destination": "/sign-in.html" }]
+}

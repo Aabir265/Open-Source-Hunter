@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <title>Sign in · Open Source Hunter</title>
+ <link rel="stylesheet" href="/styles.css">
+ <script type="module" src="/sign-in.js"></script>
+</head>
+<body class="sign-in-page">
+ <main class="sign-in-main">
+  <a class="brand" href="/"><span class="brand-symbol" aria-hidden="true">⑂</span> Open Source Hunter</a>
+  <section class="content-card sign-in-card" aria-labelledby="title">
+   <span class="eyebrow">YOUR CONTRIBUTION WORKSPACE</span>
+   <h1 id="title">Sign in to track your PRs</h1>
+   <p>See the status of your public GitHub pull requests in one place, from draft through merge. Explore issues as a guest or sign in to view your contributions.</p>
+   <p id="sign-in-status" role="status">Checking sign-in availability…</p>
+   <a id="github-sign-in" class="btn primary" href="/api/auth?action=start" hidden>Continue with GitHub</a>
+   <a id="open-workspace" class="btn primary" href="/#pipeline" hidden>Open my contributions</a>
+   <a class="btn" href="/">Browse opportunities</a>
+  </section>
+ </main>
+</body>
+</html>

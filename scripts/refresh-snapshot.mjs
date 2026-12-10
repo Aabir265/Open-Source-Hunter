@@ -1,0 +1,5 @@
+import {writeFile} from 'node:fs/promises';
+import {REPOS,buildQuery} from '../dist/core.js';
+const batches=await Promise.all(['good first issue','help wanted'].map(async label=>{const params=new URLSearchParams({q:buildQuery(REPOS.map(r=>r.id),label),sort:'updated',order:'desc',per_page:'50'});const r=await fetch('https://api.github.com/search/issues?'+params,{headers:{'User-Agent':'Mergecraft-contribution-radar',Accept:'application/vnd.github+json'},signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('GitHub '+r.status);return (await r.json()).items}));
+const items=[...new Map(batches.flat().map(i=>[i.id,i])).values()].map(({id,number,title,html_url,body,repository_url,state,labels,assignees,updated_at,comments})=>({id,number,title,html_url,body:body?.slice(0,18000),repository_url,state,labels:labels.map(l=>({name:l.name})),assignees:assignees.map(a=>({login:a.login})),updated_at,comments}));
+await writeFile('dist/snapshot.json',JSON.stringify({fetchedAt:new Date().toISOString(),items},null,2));console.log('Snapshot updated:',items.length,'public issues');

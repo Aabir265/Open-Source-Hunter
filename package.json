@@ -1,1 +1,1 @@
-{"name":"mergecraft","version":"1.0.0","private":true,"type":"module","scripts":{"dev":"node scripts/serve.mjs","test":"node --test tests/core.test.mjs","check":"node --check dist/app.js"}}
+{"name":"mergecraft","version":"1.0.0","private":true,"type":"module","scripts":{"dev":"node scripts/serve.mjs","test":"node --test tests/core.test.mjs","check":"node --check dist/app.js"},"dependencies":{"@descope/node-sdk":"3.1.0"}}

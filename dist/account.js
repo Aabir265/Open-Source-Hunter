@@ -45,7 +45,7 @@ export function accountPanel(session, pullRequests, username) {
  const { items = [], total = 0, loading, error, loaded } = pullRequests;
  return `<section class="content-card account-panel">
   <div class="account-heading">
-   <div><h2>Your GitHub pull requests</h2><p>Signed in as ${escapeHtml(session.user.email)}.</p></div>
+   <div><h2>Your GitHub pull requests</h2><p>${session.user.email ? `Signed in as ${escapeHtml(session.user.email)}.` : 'Signed in.'}</p></div>
    ${username ? `<button class="btn" id="refresh-prs" ${loading ? 'disabled' : ''}>${loading ? 'Checking GitHub…' : 'Refresh PRs'}</button>` : ''}
   </div>
   <p>Enter a GitHub username to see its latest 30 public PRs. Your username choice is saved in this browser.</p>

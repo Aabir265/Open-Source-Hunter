@@ -2,6 +2,6 @@
   "framework": null,
   "outputDirectory": "dist",
   "buildCommand": "",
-  "installCommand": "",
+  "installCommand": "npm ci --ignore-scripts",
   "rewrites": [{ "source": "/sign-in", "destination": "/sign-in.html" }]
 }

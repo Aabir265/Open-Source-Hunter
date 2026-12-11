@@ -22,4 +22,4 @@ The 2027 GSoC contributor window is March 15–30 at 18:00 UTC. The 2026 Hacktob
 
 ## Email sign-in on Vercel
 
-The production project uses Descope email verification codes for sign-up and sign-in. Connect the Descope User Auth integration to Production and provide a server-only `HUNTER_SESSION_SECRET` of at least 32 characters. The integration supplies the Descope project ID and API base URL. No GitHub OAuth credentials are required. After verifying a code, the app redirects to My contributions, where a GitHub username can load up to 30 public PRs.
+The production project uses the Descope-hosted sign-up-or-in flow with email codes and Google sign-in. Connect the Descope User Auth integration to Production and provide a server-only `HUNTER_SESSION_SECRET` of at least 32 characters. The integration supplies the Descope project ID and API base URL. No GitHub OAuth credentials are required. After verifying a code, the app redirects to My contributions, where a GitHub username can load up to 30 public PRs.

@@ -1,138 +1,118 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 
 const ORIGIN = 'https://open-source-hunter.vercel.app';
-const FLOW = '__Host-hunter_oauth';
-const SESSION = '__Host-hunter_session';
-const TOKEN_LIFETIME = 60 * 60 * 24 * 7;
-const PROFILE = /^[a-z\d](?:[a-z\d-]{0,38})$/i;
+const SESSION = '__Host-hunter_email_session';
+const CHALLENGE = '__Host-hunter_email_challenge';
+const SESSION_SECONDS = 60 * 60 * 24;
+const CHALLENGE_SECONDS = 600;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-function config() {
- const { GITHUB_CLIENT_ID: id, GITHUB_CLIENT_SECRET: secret, HUNTER_SESSION_SECRET: key } = process.env;
- return id?.trim() && secret?.trim() && key?.length >= 32 ? { id: id.trim(), secret: secret.trim(), key } : null;
+function configuration() {
+ const projectId = (process.env.DESCOPE_PROJECT_ID || process.env.NEXT_PUBLIC_DESCOPE_PROJECT_ID)?.trim();
+ const secret = process.env.HUNTER_SESSION_SECRET;
+ const base = process.env.NEXT_PUBLIC_DESCOPE_BASE_URL || 'https://api.descope.com';
+ if (!projectId || !secret || secret.length < 32) return null;
+ const provider = new URL(base);
+ if (provider.protocol !== 'https:' || provider.username || provider.password) return null;
+ return { projectId, secret, provider: provider.origin };
 }
 
-function mac(value, key) {
- return createHmac('sha256', key).update(value).digest('base64url');
+function sign(payload, secret) {
+ return createHmac('sha256', secret).update(payload).digest('base64url');
 }
 
-function pack(data, key) {
- const payload = Buffer.from(JSON.stringify(data)).toString('base64url');
- return payload + '.' + mac(payload, key);
+function encode(value, purpose, duration, secret) {
+ const payload = Buffer.from(JSON.stringify({ ...value, purpose, expires: Date.now() + duration * 1000 })).toString('base64url');
+ return payload + '.' + sign(payload, secret);
 }
 
-function unpack(token, key, purpose) {
- if (!token || token.length > 3000) return null;
- const [payload, signature, extra] = token.split('.');
+function readCookie(request, name, purpose, secret) {
+ const value = (request.headers.cookie || '').split(';').map(part => part.trim())
+  .find(part => part.startsWith(name + '='))?.slice(name.length + 1);
+ if (!value || value.length > 3000) return null;
+ const [payload, signature, extra] = value.split('.');
  if (!payload || !signature || extra !== undefined) return null;
- const expected = Buffer.from(mac(payload, key));
+ const expected = Buffer.from(sign(payload, secret));
  const actual = Buffer.from(signature);
- if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return null;
+ if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) return null;
  try {
-  const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+  const data = JSON.parse(Buffer.from(payload, 'base64url').toString());
   return data.purpose === purpose && data.expires > Date.now() ? data : null;
  } catch {
   return null;
  }
 }
 
-function cookie(request, name) {
- return (request.headers.cookie || '').split(';').map(part => part.trim())
-  .find(part => part.startsWith(name + '='))?.slice(name.length + 1);
+function cookie(name, value, seconds) {
+ return `${name}=${value}; Path=/; Max-Age=${seconds}; Secure; HttpOnly; SameSite=Lax`;
 }
 
-function setCookie(name, value, maxAge) {
- return `${name}=${value}; Path=/; Max-Age=${maxAge}; Secure; HttpOnly; SameSite=Lax`;
-}
-
-function redirect(response, location) {
- response.statusCode = 303;
- response.setHeader('Location', location);
- response.end();
-}
-
-class OAuthError extends Error {}
-
-async function githubUser(code, verifier, settings, callback) {
- const tokenResponse = await fetch('https://github.com/login/oauth/access_token', {
+async function providerRequest(settings, endpoint, body) {
+ return fetch(settings.provider + '/v1/auth/otp/' + endpoint + '/email', {
   method: 'POST',
-  headers: { Accept: 'application/json' },
-  body: new URLSearchParams({
-   client_id: settings.id, client_secret: settings.secret, code,
-   redirect_uri: callback, code_verifier: verifier
-  }),
+  headers: { Authorization: 'Bearer ' + settings.projectId, 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+  redirect: 'error',
   signal: AbortSignal.timeout(10000)
  });
- const { access_token: token, error } = await tokenResponse.json().catch(() => ({}));
- if (!tokenResponse.ok || typeof token !== 'string' || !token) {
-  const knownErrors = ['incorrect_client_credentials', 'redirect_uri_mismatch', 'bad_verification_code', 'unverified_user_email', 'unsupported_grant_type'];
-  throw new OAuthError('token_' + (knownErrors.includes(error) ? error : tokenResponse.status));
- }
-
- const userResponse = await fetch('https://api.github.com/user', {
-  headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'User-Agent': 'Open-Source-Hunter' },
-  signal: AbortSignal.timeout(10000)
- });
- if (!userResponse.ok) throw new OAuthError('github_user_http_' + userResponse.status);
- const { id, login } = await userResponse.json();
- if (!Number.isSafeInteger(id) || id < 1 || !PROFILE.test(login ?? '')) throw new OAuthError('github_user_invalid_identity');
- return { id, login };
 }
 
 export default async function handler(request, response) {
  response.setHeader('Cache-Control', 'no-store');
- response.setHeader('Referrer-Policy', 'no-referrer');
- const url = new URL(request.url, ORIGIN);
- const action = url.searchParams.get('action') || 'session';
- const settings = config();
- const session = settings && unpack(cookie(request, SESSION), settings.key, 'session');
+ const settings = configuration();
+ const action = new URL(request.url, ORIGIN).searchParams.get('action') || 'session';
 
+ if (action === 'session' && request.method === 'GET') {
+  const session = settings && readCookie(request, SESSION, 'email-session', settings.secret);
+  return response.status(200).json({ configured: Boolean(settings), user: session ? { id: session.id, email: session.email } : null });
+ }
+
+ if (request.method !== 'POST' || request.headers.origin !== ORIGIN) return response.status(403).end();
  if (action === 'logout') {
-  if (request.method !== 'POST' || request.headers.origin !== ORIGIN) return response.status(403).end();
-  response.setHeader('Set-Cookie', [setCookie(SESSION, '', 0), setCookie(FLOW, '', 0)]);
-  return redirect(response, '/sign-in');
+  response.setHeader('Set-Cookie', [cookie(SESSION, '', 0), cookie(CHALLENGE, '', 0)]);
+  response.setHeader('Location', '/sign-in');
+  return response.status(303).end();
  }
- if (request.method !== 'GET') return response.status(405).end();
- if (action === 'session') {
-  return response.status(200).json({
-   configured: Boolean(settings),
-   user: session ? { id: session.id, login: session.login } : null
-  });
- }
- if (!['start', 'callback'].includes(action)) return response.status(404).end();
- if (!settings) return redirect(response, ORIGIN + '/sign-in?error=unavailable');
- if (request.headers.host?.toLowerCase() !== new URL(ORIGIN).host) {
-  return redirect(response, ORIGIN + '/sign-in');
- }
- const callback = ORIGIN + '/api/auth?action=callback';
+ if (!settings) return response.status(503).json({ error: 'Email sign-in is temporarily unavailable.' });
+ if (!['send', 'verify'].includes(action)) return response.status(404).end();
 
- if (action === 'start') {
-  const state = randomBytes(32).toString('base64url');
-  const verifier = randomBytes(32).toString('base64url');
-  const challenge = createHash('sha256').update(verifier).digest('base64url');
-  response.setHeader('Set-Cookie', setCookie(FLOW, pack({
-   purpose: 'oauth', state, verifier, expires: Date.now() + 600000
-  }, settings.key), 600));
-  const params = new URLSearchParams({
-   client_id: settings.id, redirect_uri: callback, state,
-   code_challenge: challenge, code_challenge_method: 'S256', scope: '', prompt: 'select_account'
-  });
-  return redirect(response, 'https://github.com/login/oauth/authorize?' + params);
- }
-
- response.setHeader('Set-Cookie', setCookie(FLOW, '', 0));
- const flow = unpack(cookie(request, FLOW), settings.key, 'oauth');
- const code = url.searchParams.get('code');
- if (!flow || !code || flow.state !== url.searchParams.get('state')) {
-  return redirect(response, '/sign-in?error=denied');
- }
  try {
-  const user = await githubUser(code, flow.verifier, settings, callback);
-  const ticket = pack({ purpose: 'session', ...user, expires: Date.now() + TOKEN_LIFETIME * 1000 }, settings.key);
-  response.setHeader('Set-Cookie', [setCookie(FLOW, '', 0), setCookie(SESSION, ticket, TOKEN_LIFETIME)]);
-  return redirect(response, '/#pipeline');
+  const challenge = readCookie(request, CHALLENGE, 'email-challenge', settings.secret);
+  if (action === 'send') {
+   const email = typeof request.body?.email === 'string' ? request.body.email.trim().toLowerCase() : '';
+   if (email.length > 254 || !EMAIL.test(email)) return response.status(400).json({ error: 'Enter a valid email address.' });
+   if (challenge && Date.now() - challenge.sentAt < 30000) {
+    return response.status(429).json({ error: 'Wait 30 seconds before requesting another code.' });
+   }
+   const delivery = await providerRequest(settings, 'signup-in', { loginId: email });
+   if (!delivery.ok) {
+    console.warn('Email code delivery status: ' + delivery.status);
+    return response.status(delivery.status === 429 ? 429 : 502).json({ error: 'Could not send a code. Wait a moment and try again.' });
+   }
+   const ticket = encode({ email, sentAt: Date.now() }, 'email-challenge', CHALLENGE_SECONDS, settings.secret);
+   response.setHeader('Set-Cookie', cookie(CHALLENGE, ticket, CHALLENGE_SECONDS));
+   return response.status(200).json({ sent: true });
+  }
+
+  if (!challenge) return response.status(400).json({ error: 'Request a new code and try again.' });
+  const code = typeof request.body?.code === 'string' ? request.body.code.trim() : '';
+  if (!/^\d{6}$/.test(code)) return response.status(400).json({ error: 'Enter the six-digit code from your email.' });
+  const verified = await providerRequest(settings, 'verify', { loginId: challenge.email, code });
+  if (!verified.ok) {
+   console.warn('Email code verification status: ' + verified.status);
+   return response.status(400).json({ error: 'The code is incorrect or expired. Try again or request a new code.' });
+  }
+  const { user, sessionJwt } = await verified.json();
+  if (!sessionJwt || !user?.verifiedEmail || typeof user.userId !== 'string' || !user.userId ||
+      user.email?.toLowerCase() !== challenge.email) {
+   console.warn('Email verification returned no matching verified identity.');
+   return response.status(502).json({ error: 'Could not finish signing in. Request a new code.' });
+  }
+  const ticket = encode({ id: user.userId, email: challenge.email }, 'email-session', SESSION_SECONDS, settings.secret);
+  response.setHeader('Set-Cookie', [cookie(CHALLENGE, '', 0), cookie(SESSION, ticket, SESSION_SECONDS)]);
+  return response.status(200).json({ signedIn: true });
  } catch (error) {
-  const reason = error instanceof OAuthError ? error.message : error?.name === 'TimeoutError' ? 'provider_timeout' : 'unexpected';
-  console.warn('GitHub sign-in failed: ' + reason);
-  return redirect(response, '/sign-in?error=failed');
+  console.warn('Email sign-in request failed: ' + (error?.name === 'TimeoutError' ? 'provider timeout' : 'unavailable'));
+  return response.status(502).json({ error: 'Email sign-in is temporarily unavailable. Try again shortly.' });
  }
 }

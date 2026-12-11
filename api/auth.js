@@ -8,7 +8,7 @@ const PROFILE = /^[a-z\d](?:[a-z\d-]{0,38})$/i;
 
 function config() {
  const { GITHUB_CLIENT_ID: id, GITHUB_CLIENT_SECRET: secret, HUNTER_SESSION_SECRET: key } = process.env;
- return id && secret && key?.length >= 32 ? { id, secret, key } : null;
+ return id?.trim() && secret?.trim() && key?.length >= 32 ? { id: id.trim(), secret: secret.trim(), key } : null;
 }
 
 function mac(value, key) {
@@ -50,6 +50,8 @@ function redirect(response, location) {
  response.end();
 }
 
+class OAuthError extends Error {}
+
 async function githubUser(code, verifier, settings, callback) {
  const tokenResponse = await fetch('https://github.com/login/oauth/access_token', {
   method: 'POST',
@@ -60,17 +62,19 @@ async function githubUser(code, verifier, settings, callback) {
   }),
   signal: AbortSignal.timeout(10000)
  });
- if (!tokenResponse.ok) throw new Error('OAuth exchange failed');
- const { access_token: token } = await tokenResponse.json();
- if (typeof token !== 'string' || !token) throw new Error('OAuth grant missing');
+ const { access_token: token, error } = await tokenResponse.json().catch(() => ({}));
+ if (!tokenResponse.ok || typeof token !== 'string' || !token) {
+  const knownErrors = ['incorrect_client_credentials', 'redirect_uri_mismatch', 'bad_verification_code', 'unverified_user_email', 'unsupported_grant_type'];
+  throw new OAuthError('token_' + (knownErrors.includes(error) ? error : tokenResponse.status));
+ }
 
  const userResponse = await fetch('https://api.github.com/user', {
   headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'User-Agent': 'Open-Source-Hunter' },
   signal: AbortSignal.timeout(10000)
  });
- if (!userResponse.ok) throw new Error('GitHub identity lookup failed');
+ if (!userResponse.ok) throw new OAuthError('github_user_http_' + userResponse.status);
  const { id, login } = await userResponse.json();
- if (!Number.isSafeInteger(id) || id < 1 || !PROFILE.test(login ?? '')) throw new Error('Invalid GitHub identity');
+ if (!Number.isSafeInteger(id) || id < 1 || !PROFILE.test(login ?? '')) throw new OAuthError('github_user_invalid_identity');
  return { id, login };
 }
 
@@ -126,7 +130,9 @@ export default async function handler(request, response) {
   const ticket = pack({ purpose: 'session', ...user, expires: Date.now() + TOKEN_LIFETIME * 1000 }, settings.key);
   response.setHeader('Set-Cookie', [setCookie(FLOW, '', 0), setCookie(SESSION, ticket, TOKEN_LIFETIME)]);
   return redirect(response, '/#pipeline');
- } catch {
+ } catch (error) {
+  const reason = error instanceof OAuthError ? error.message : error?.name === 'TimeoutError' ? 'provider_timeout' : 'unexpected';
+  console.warn('GitHub sign-in failed: ' + reason);
   return redirect(response, '/sign-in?error=failed');
  }
 }
